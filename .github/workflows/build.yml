@@ -1,0 +1,46 @@
+name: Build
+
+# A cada push na main: compila o plugin VST3 no Windows e publica uma release
+# com o "P2P Master Send.vst3" compactado para download.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Compactar
+        shell: pwsh
+        run: Compress-Archive -Path "build/P2PMasterSend_artefacts/Release/VST3/P2P Master Send.vst3" -DestinationPath P2P-Master-Send-VST3.zip
+
+      - name: Enviar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: P2P-Master-Send-VST3
+          path: P2P-Master-Send-VST3.zip
+
+      - name: Criar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="v1.0.${{ github.run_number }}"
+          msg=$(git log -1 --pretty=%s)
+          gh release create "$tag" P2P-Master-Send-VST3.zip \
+            --target "${{ github.sha }}" \
+            --title "P2P Master Send $tag" \
+            --notes "Build automática do commit ${{ github.sha }}: $msg. Descompacte em C:\\Program Files\\Common Files\\VST3\\ e faça o re-scan no REAPER. Requer o P2P Call 1.0.7 ou mais recente." \
+            --latest
