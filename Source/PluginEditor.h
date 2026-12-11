@@ -27,7 +27,8 @@ private:
     P2PMasterSendProcessor& owner;
 
     juce::Label title;
-    juce::ToggleButton sendToggle { "Enviar a master para a sala" };
+    juce::ToggleButton sendToggle;
+    juce::ToggleButton captureAllToggle;
     juce::Label gainLabel;
     juce::Slider gainSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label portLabel;
@@ -36,6 +37,7 @@ private:
     juce::Label help;
 
     juce::AudioProcessorValueTreeState::ButtonAttachment sendAttachment;
+    juce::AudioProcessorValueTreeState::ButtonAttachment captureAllAttachment;
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
 
     juce::String lastStatus;

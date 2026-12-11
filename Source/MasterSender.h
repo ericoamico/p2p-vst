@@ -7,6 +7,8 @@
 #include <memory>
 #include <vector>
 
+#include "ProcessLoopback.h"
+
 namespace p2p
 {
 
@@ -55,6 +57,15 @@ public:
 
     State getState() const noexcept { return static_cast<State> (state.load()); }
 
+    /** Enviar tudo que o REAPER toca (metrônomo, prévias...) em vez de só o que passa pela master. */
+    void setCaptureAll (bool shouldCaptureAll) noexcept { captureAll.store (shouldCaptureAll); notify(); }
+    /** Volume do envio no modo "tudo que o REAPER toca" (na master ele vem por push). */
+    void setGain (float newGain) noexcept { gain.store (newGain); }
+    /** true enquanto a captura de tudo que o REAPER toca está ativa e conectada. */
+    bool isCapturingAll() const noexcept { return usingLoopback.load(); }
+    /** Motivo da última falha da captura de tudo (vazio se não falhou). Thread de mensagens. */
+    juce::String getCaptureError() const;
+
 private:
     void run() override;
 
@@ -64,6 +75,8 @@ private:
     void resetConverter();
     bool sendPending();
     bool writeAll (const void* data, int numBytes);
+    void updateLoopback();
+    bool sendLoopback();
 
     static constexpr int fifoCapacity = 1 << 17; // ~2,7 s a 48 kHz
     static constexpr int maxChunk = 2048;
@@ -75,6 +88,11 @@ private:
     std::atomic<bool> enabled { true };
     std::atomic<int> port { kDefaultPort };
     std::atomic<int> state { static_cast<int> (State::Connecting) };
+    std::atomic<bool> captureAll { false };
+    std::atomic<bool> usingLoopback { false }; // a thread de áudio para de alimentar a FIFO
+    std::atomic<float> gain { 1.0f };
+    juce::CriticalSection errorLock;
+    juce::String captureError;
 
     // Usados só pela thread de envio.
     std::unique_ptr<juce::StreamingSocket> socket;
@@ -85,6 +103,10 @@ private:
     int staged = 0;
     std::vector<float> resampled[2];
     std::vector<float> interleaved;
+    ProcessLoopback loopback;
+    bool loopbackFailed = false; // não tenta de novo até desligar e ligar a opção
+    float loopbackGain = 1.0f;
+    std::vector<float> captured;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MasterSender)
 };

@@ -14,6 +14,7 @@ class P2PMasterSendProcessor final : public juce::AudioProcessor,
 public:
     static constexpr const char* sendParamId = "send";
     static constexpr const char* gainParamId = "gain";
+    static constexpr const char* captureAllParamId = "captureAll";
     static constexpr const char* portPropertyId = "port";
 
     P2PMasterSendProcessor();

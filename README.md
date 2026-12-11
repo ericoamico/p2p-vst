@@ -26,9 +26,23 @@ Controles (também aparecem como parâmetros na interface genérica do REAPER / 
 | Controle | Função |
 | --- | --- |
 | Enviar a master para a sala | Liga/desliga o envio (automatizável) |
+| Incluir metrônomo e tudo que o REAPER toca | Desligado: só o que passa pelo FX da master. Ligado: tudo que sai do REAPER (veja abaixo) |
 | Volume do envio | −60 a +12 dB; só muda o que vai para a sala, não o que você ouve |
 | Porta do P2P Call | Padrão 47800; só mude se mudou no app |
-| Status | "Procurando o P2P Call", "Conectado" ou "Envio desligado" (anunciado ao mudar) |
+| Status | "Procurando o P2P Call", "Conectado" ou "Envio desligado", e qual modo está ativo (anunciado ao mudar) |
+
+### Metrônomo e outros sons fora da master
+
+O REAPER soma o **metrônomo** (e as prévias do Media Explorer, por exemplo) **depois** do FX da master,
+então um plugin na master nunca os recebe. Com **"Incluir metrônomo e tudo que o REAPER toca"** marcado,
+o plugin deixa de usar o áudio que passa por ele e captura a saída inteira do processo do REAPER pelo
+loopback por processo do Windows — só o REAPER, nenhum outro programa (o P2P Call fica de fora, sem eco).
+
+- Requer Windows 10 versão 2004 ou mais recente.
+- Funciona com WASAPI (compartilhado), DirectSound e WaveOut. **Não funciona com ASIO nem WASAPI
+  exclusivo**, que não passam pelo mixer do Windows; nesse caso o status avisa e o plugin continua
+  enviando só a master.
+- O volume do envio vale nos dois modos.
 
 Observações:
 
@@ -75,4 +89,6 @@ Uma conexão por vez: a mais recente substitui a anterior.
 | --- | --- |
 | `Source/PluginProcessor.*` | Passa o áudio adiante e copia para o envio (parâmetros, estado salvo no projeto) |
 | `Source/MasterSender.*` | FIFO sem trava + thread de rede: conexão, conversão para 48 kHz, envio |
+| `Source/ProcessLoopback.*` | Captura de tudo que o processo do REAPER toca (loopback por processo do Windows) |
+| `Source/Text.h` | `U8(...)`: textos com acento (o projeto compila com `/utf-8`) |
 | `Source/PluginEditor.*` | Janela acessível (leitor de tela e teclado) |

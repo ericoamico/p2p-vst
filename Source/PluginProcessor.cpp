@@ -1,21 +1,25 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Text.h"
 
 P2PMasterSendProcessor::P2PMasterSendProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Entrada", juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Saída", juce::AudioChannelSet::stereo(), true)),
+                          .withOutput (U8 ("Saída"), juce::AudioChannelSet::stereo(), true)),
       state (*this, nullptr, "P2PMasterSend", createLayout())
 {
     state.state.setProperty (portPropertyId, p2p::kDefaultPort, nullptr);
     gainDb = state.getRawParameterValue (gainParamId);
     state.addParameterListener (sendParamId, this);
+    state.addParameterListener (captureAllParamId, this);
     sender.setEnabled (state.getRawParameterValue (sendParamId)->load() >= 0.5f);
+    sender.setCaptureAll (state.getRawParameterValue (captureAllParamId)->load() >= 0.5f);
 }
 
 P2PMasterSendProcessor::~P2PMasterSendProcessor()
 {
     state.removeParameterListener (sendParamId, this);
+    state.removeParameterListener (captureAllParamId, this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout P2PMasterSendProcessor::createLayout()
@@ -32,6 +36,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout P2PMasterSendProcessor::crea
         juce::NormalisableRange<float> (-60.0f, 12.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
+    // O metrônomo (e prévias do Media Explorer etc.) é somado depois do FX da master, então não
+    // passa pelo plugin. Ligado, o plugin captura tudo que o processo do REAPER toca.
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { captureAllParamId, 1 }, U8 ("Incluir metrônomo e tudo que o REAPER toca"), false));
+
     return layout;
 }
 
@@ -39,6 +48,8 @@ void P2PMasterSendProcessor::parameterChanged (const juce::String& parameterID, 
 {
     if (parameterID == sendParamId)
         sender.setEnabled (newValue >= 0.5f);
+    else if (parameterID == captureAllParamId)
+        sender.setCaptureAll (newValue >= 0.5f);
 }
 
 void P2PMasterSendProcessor::prepareToPlay (double sampleRate, int)
@@ -68,6 +79,7 @@ void P2PMasterSendProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const float targetGain = juce::Decibels::decibelsToGain (gainDb->load(), -60.0f);
     const float* left = buffer.getReadPointer (0);
     const float* right = buffer.getReadPointer (numChannels > 1 ? 1 : 0); // mono: mesmo sinal nos dois lados
+    sender.setGain (targetGain); // usado no modo "tudo que o REAPER toca"
     sender.push (left, right, numSamples, lastGain, targetGain);
     lastGain = targetGain;
 }
@@ -94,6 +106,7 @@ void P2PMasterSendProcessor::setStateInformation (const void* data, int sizeInBy
             state.replaceState (juce::ValueTree::fromXml (*xml));
             setPort ((int) state.state.getProperty (portPropertyId, p2p::kDefaultPort));
             sender.setEnabled (state.getRawParameterValue (sendParamId)->load() >= 0.5f);
+            sender.setCaptureAll (state.getRawParameterValue (captureAllParamId)->load() >= 0.5f);
         }
     }
 }

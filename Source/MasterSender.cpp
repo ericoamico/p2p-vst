@@ -1,4 +1,5 @@
 #include "MasterSender.h"
+#include "Text.h"
 
 #include <algorithm>
 #include <cstring>
@@ -19,6 +20,7 @@ MasterSender::MasterSender()
         resampled[ch].resize (maxChunk * 4);
     }
     interleaved.resize (maxChunk * 8);
+    captured.reserve (ProcessLoopback::sampleRate); // 1 s: evita alocar no laço
 
     startThread();
 }
@@ -44,7 +46,8 @@ void MasterSender::setPort (int newPort) noexcept
 void MasterSender::push (const float* left, const float* right, int numSamples,
                          float startGain, float endGain) noexcept
 {
-    if (! enabled.load() || numSamples <= 0)
+    // No modo "tudo que o REAPER toca" o áudio vem da captura do processo, não daqui.
+    if (! enabled.load() || usingLoopback.load() || numSamples <= 0)
         return;
 
     // Se a FIFO estiver cheia (P2P Call travado ou ausente), o excesso é descartado.
@@ -72,6 +75,7 @@ void MasterSender::run()
         if (! enabled.load())
         {
             disconnect();
+            updateLoopback();
             state.store (static_cast<int> (State::Disabled));
             discardPending();
             wait (100);
@@ -81,6 +85,7 @@ void MasterSender::run()
         if (socket == nullptr || connectedPort != port.load())
         {
             disconnect();
+            updateLoopback(); // sem conexão a captura do processo fica parada
             state.store (static_cast<int> (State::Connecting));
             discardPending();
 
@@ -101,6 +106,18 @@ void MasterSender::run()
             state.store (static_cast<int> (State::Connected));
         }
 
+        updateLoopback();
+        if (usingLoopback.load())
+        {
+            discardPending(); // o que chegou antes da troca de modo
+            if (! sendLoopback())
+            {
+                disconnect();
+                state.store (static_cast<int> (State::Connecting));
+            }
+            continue;
+        }
+
         // Envia em pedaços de ~10 ms; se ainda não há o bastante, espera um pouco.
         const int minFrames = juce::jmax (64, (int) (hostSampleRate.load() / 100.0));
         if (fifo.getNumReady() < minFrames)
@@ -116,6 +133,89 @@ void MasterSender::run()
             state.store (static_cast<int> (State::Connecting));
         }
     }
+
+    // O COM da captura foi iniciado nesta thread: libera aqui mesmo.
+    usingLoopback.store (false);
+    loopback.shutdown();
+}
+
+juce::String MasterSender::getCaptureError() const
+{
+    const juce::ScopedLock lock (errorLock);
+    return captureError;
+}
+
+void MasterSender::updateLoopback()
+{
+    auto setError = [this] (const juce::String& text)
+    {
+        const juce::ScopedLock lock (errorLock);
+        captureError = text;
+    };
+
+    // Desligar a opção zera a falha: ao religar, tenta de novo.
+    if (! captureAll.load())
+    {
+        loopbackFailed = false;
+        setError ({});
+    }
+
+    // Só captura enquanto está conectado: sem o P2P Call não há para quem mandar.
+    const bool wanted = captureAll.load() && enabled.load() && socket != nullptr;
+
+    if (wanted && ! loopback.isRunning() && ! loopbackFailed)
+    {
+        std::string error;
+        if (loopback.start (error))
+        {
+            setError ({});
+            loopbackGain = gain.load();
+            usingLoopback.store (true);
+        }
+        else
+        {
+            // Volta a enviar só a master (o que passa pelo plugin) e mostra o motivo.
+            loopbackFailed = true;
+            setError (juce::String::fromUTF8 (error.c_str()));
+        }
+    }
+    else if (! wanted && loopback.isRunning())
+    {
+        loopback.stop();
+        usingLoopback.store (false);
+        resetConverter();
+    }
+}
+
+bool MasterSender::sendLoopback()
+{
+    captured.clear();
+    if (! loopback.read (captured, 10))
+    {
+        loopback.stop();
+        usingLoopback.store (false);
+        loopbackFailed = true;
+        resetConverter();
+        const juce::ScopedLock lock (errorLock);
+        captureError = U8 ("A captura do REAPER parou (o dispositivo de áudio mudou?).");
+        return true; // a conexão continua, agora só com a master
+    }
+    if (captured.empty())
+        return true; // nada tocando agora
+
+    // Volume do envio, em rampa a cada pacote para não estalar ao mexer.
+    const int frames = (int) captured.size() / 2;
+    const float target = gain.load();
+    const float step = (target - loopbackGain) / (float) frames;
+    for (int i = 0; i < frames; ++i)
+    {
+        const float g = loopbackGain + step * (float) i;
+        captured[(size_t) (2 * i)] *= g;
+        captured[(size_t) (2 * i + 1)] *= g;
+    }
+    loopbackGain = target;
+
+    return writeAll (captured.data(), (int) (captured.size() * sizeof (float)));
 }
 
 bool MasterSender::connect()

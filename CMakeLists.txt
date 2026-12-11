@@ -41,7 +41,11 @@ juce_add_plugin(P2PMasterSend
 target_sources(P2PMasterSend PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/MasterSender.cpp)
+    Source/MasterSender.cpp
+    Source/ProcessLoopback.cpp)
+
+# Literais em UTF-8 (textos com acento; ver Source/Text.h).
+target_compile_options(P2PMasterSend PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 target_compile_definitions(P2PMasterSend PUBLIC
     JUCE_WEB_BROWSER=0

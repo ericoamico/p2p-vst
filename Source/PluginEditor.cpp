@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include "Text.h"
+
 namespace
 {
 const juce::Colour background { 0xff1e2430 };
@@ -12,22 +14,34 @@ P2PMasterSendEditor::P2PMasterSendEditor (P2PMasterSendProcessor& p)
     : AudioProcessorEditor (p),
       owner (p),
       sendAttachment (p.getState(), P2PMasterSendProcessor::sendParamId, sendToggle),
+      captureAllAttachment (p.getState(), P2PMasterSendProcessor::captureAllParamId, captureAllToggle),
       gainAttachment (p.getState(), P2PMasterSendProcessor::gainParamId, gainSlider)
 {
     setTitle ("P2P Master Send");
-    setDescription ("Envia a master do REAPER para a sala do P2P Call.");
+    setDescription (U8 ("Envia a master do REAPER para a sala do P2P Call."));
 
     title.setText ("P2P Master Send", juce::dontSendNotification);
     title.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, text);
     addAndMakeVisible (title);
 
-    sendToggle.setTitle ("Enviar a master para a sala");
-    sendToggle.setHelpText ("Quando marcado, o que toca na master do REAPER vai para todos da sala do P2P Call.");
+    sendToggle.setButtonText (U8 ("Enviar a master para a sala"));
+    sendToggle.setTitle (U8 ("Enviar a master para a sala"));
+    sendToggle.setHelpText (U8 ("Quando marcado, o que toca na master do REAPER vai para todos da sala do P2P Call."));
     sendToggle.setColour (juce::ToggleButton::textColourId, text);
     sendToggle.setColour (juce::ToggleButton::tickColourId, connected);
     sendToggle.setExplicitFocusOrder (1);
     addAndMakeVisible (sendToggle);
+
+    captureAllToggle.setButtonText (U8 ("Incluir metrônomo e tudo que o REAPER toca"));
+    captureAllToggle.setTitle (U8 ("Incluir metrônomo e tudo que o REAPER toca"));
+    captureAllToggle.setHelpText (U8 ("O metrônomo e as prévias do Media Explorer não passam pelo FX da master. "
+                                      "Marcado, o plugin envia tudo que sai do REAPER, inclusive eles. "
+                                      "Não funciona com ASIO nem WASAPI exclusivo."));
+    captureAllToggle.setColour (juce::ToggleButton::textColourId, text);
+    captureAllToggle.setColour (juce::ToggleButton::tickColourId, connected);
+    captureAllToggle.setExplicitFocusOrder (2);
+    addAndMakeVisible (captureAllToggle);
 
     gainLabel.setText ("Volume do envio (dB)", juce::dontSendNotification);
     gainLabel.setColour (juce::Label::textColourId, text);
@@ -35,10 +49,10 @@ P2PMasterSendEditor::P2PMasterSendEditor (P2PMasterSendProcessor& p)
     addAndMakeVisible (gainLabel);
 
     gainSlider.setTitle ("Volume do envio");
-    gainSlider.setHelpText ("Volume da master que vai para a sala, de -60 a +12 dB. Não muda o que você ouve no REAPER.");
+    gainSlider.setHelpText (U8 ("Volume do que vai para a sala, de -60 a +12 dB. Não muda o que você ouve no REAPER."));
     gainSlider.setTextValueSuffix (" dB");
     gainSlider.setColour (juce::Slider::textBoxTextColourId, text);
-    gainSlider.setExplicitFocusOrder (2);
+    gainSlider.setExplicitFocusOrder (3);
     addAndMakeVisible (gainSlider);
 
     portLabel.setText ("Porta do P2P Call", juce::dontSendNotification);
@@ -47,34 +61,35 @@ P2PMasterSendEditor::P2PMasterSendEditor (P2PMasterSendProcessor& p)
     addAndMakeVisible (portLabel);
 
     portEditor.setTitle ("Porta do P2P Call");
-    portEditor.setHelpText ("Porta local onde o P2P Call recebe o áudio. O padrão é 47800; só mude se mudou no app. Enter aplica.");
+    portEditor.setHelpText (U8 ("Porta local onde o P2P Call recebe o áudio. O padrão é 47800; só mude se mudou no app. Enter aplica."));
     portEditor.setInputRestrictions (5, "0123456789");
     portEditor.setText (juce::String (owner.getSender().getPort()), false);
     portEditor.setJustification (juce::Justification::centredLeft);
     portEditor.onReturnKey = [this] { applyPort(); };
     portEditor.onFocusLost = [this] { applyPort(); };
-    portEditor.setExplicitFocusOrder (3);
+    portEditor.setExplicitFocusOrder (4);
     addAndMakeVisible (portEditor);
 
     status.setColour (juce::Label::textColourId, text);
     status.setFont (juce::FontOptions (16.0f));
+    status.setJustificationType (juce::Justification::topLeft);
     status.setTitle ("Status");
-    status.setExplicitFocusOrder (4);
+    status.setExplicitFocusOrder (5);
     status.setWantsKeyboardFocus (true); // dá para chegar no status com Tab e ouvir
     addAndMakeVisible (status);
 
-    help.setText ("Coloque este plugin no FX da master do REAPER (de preferência por último). "
-                  "Abra o P2P Call e entre na sala: a conexão é automática. "
-                  "O microfone silenciado no P2P Call não corta a master.",
+    help.setText (U8 ("Coloque este plugin no FX da master do REAPER (de preferência por último). "
+                      "Abra o P2P Call e entre na sala: a conexão é automática. "
+                      "O microfone silenciado no P2P Call não corta o envio."),
                   juce::dontSendNotification);
     help.setColour (juce::Label::textColourId, muted);
     help.setJustificationType (juce::Justification::topLeft);
-    help.setExplicitFocusOrder (5);
+    help.setExplicitFocusOrder (6);
     help.setWantsKeyboardFocus (true);
     addAndMakeVisible (help);
 
     setWantsKeyboardFocus (false);
-    setSize (460, 280);
+    setSize (500, 350);
 
     lastStatus = statusText();
     status.setText (lastStatus, juce::dontSendNotification);
@@ -92,7 +107,8 @@ void P2PMasterSendEditor::paint (juce::Graphics& g)
 
     // Indicador visual da conexão (o texto do status diz o mesmo para o leitor de tela).
     const bool isConnected = owner.getSender().getState() == p2p::MasterSender::State::Connected;
-    auto dot = status.getBounds().withWidth (12).withSizeKeepingCentre (12, 12).translated (-20, 0).toFloat();
+    auto dot = juce::Rectangle<float> (12.0f, 12.0f).withPosition ((float) status.getX() - 20.0f,
+                                                                   (float) status.getY() + 5.0f);
     g.setColour (isConnected ? connected : muted);
     g.fillEllipse (dot);
 }
@@ -104,6 +120,8 @@ void P2PMasterSendEditor::resized()
     area.removeFromTop (8);
 
     sendToggle.setBounds (area.removeFromTop (28));
+    area.removeFromTop (4);
+    captureAllToggle.setBounds (area.removeFromTop (28));
     area.removeFromTop (8);
 
     const int labelWidth = 170;
@@ -112,18 +130,33 @@ void P2PMasterSendEditor::resized()
     portEditor.setBounds (area.removeFromTop (26).withTrimmedLeft (labelWidth).withWidth (90));
     area.removeFromTop (12);
 
-    status.setBounds (area.removeFromTop (24).withTrimmedLeft (24));
+    status.setBounds (area.removeFromTop (48).withTrimmedLeft (24));
     area.removeFromTop (6);
     help.setBounds (area);
 }
 
 juce::String P2PMasterSendEditor::statusText() const
 {
-    switch (owner.getSender().getState())
+    auto& sender = owner.getSender();
+    switch (sender.getState())
     {
-        case p2p::MasterSender::State::Disabled:   return "Envio desligado.";
-        case p2p::MasterSender::State::Connecting: return "Procurando o P2P Call... abra o app.";
-        case p2p::MasterSender::State::Connected:  return "Conectado: a master está indo para o P2P Call.";
+        case p2p::MasterSender::State::Disabled:
+            return U8 ("Envio desligado.");
+
+        case p2p::MasterSender::State::Connecting:
+            return U8 ("Procurando o P2P Call... abra o app.");
+
+        case p2p::MasterSender::State::Connected:
+        {
+            if (sender.isCapturingAll())
+                return U8 ("Conectado: enviando tudo que o REAPER toca, com o metrônomo.");
+
+            const auto error = sender.getCaptureError();
+            if (error.isNotEmpty())
+                return U8 ("Conectado, mas só a master está indo: não foi possível incluir o metrônomo. ") + error;
+
+            return U8 ("Conectado: a master está indo para o P2P Call.");
+        }
     }
     return {};
 }
@@ -148,7 +181,7 @@ void P2PMasterSendEditor::applyPort()
     if (port < 1 || port > 65535)
     {
         portEditor.setText (juce::String (owner.getSender().getPort()), false);
-        juce::AccessibilityHandler::postAnnouncement ("Porta inválida. Use um número de 1 a 65535.",
+        juce::AccessibilityHandler::postAnnouncement (U8 ("Porta inválida. Use um número de 1 a 65535."),
                                                       juce::AccessibilityHandler::AnnouncementPriority::high);
         return;
     }
